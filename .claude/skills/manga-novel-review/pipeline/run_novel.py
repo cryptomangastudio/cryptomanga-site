@@ -38,6 +38,14 @@ def call_gemini(model, messages):
     return data["choices"][0]["message"]["content"]
 
 
+def split_body_memo(text):
+    """出力は「(1)小説本文 (2)メモ (3)字数」の順。本文だけを取り出す(メモは別に保存する)。"""
+    m = re.search(r"^[（(]\s*2\s*[）)]\s*メモ", text, re.M)
+    body, memo = (text[:m.start()], text[m.start():]) if m else (text, "")
+    body = re.sub(r"^[（(]\s*1\s*[）)]\s*小説本文\s*\n", "", body.lstrip(), count=1)
+    return body.strip() + "\n", memo
+
+
 def split_parts(text):
     ms = list(HEAD_RE.finditer(text))
     parts = {}
@@ -106,15 +114,18 @@ def main():
     messages = [{"role": "user", "content": inst}]
     report = []
     for n in range(1, a.max_tries + 1):
-        draft = call_gemini(a.model, messages)
+        raw = call_gemini(a.model, messages)
+        draft, memo = split_body_memo(raw)
         with open(os.path.join(out, "draft_%d.md" % n), "w", encoding="utf-8") as f:
             f.write(draft)
+        with open(os.path.join(out, "memo_%d.txt" % n), "w", encoding="utf-8") as f:
+            f.write(memo)
         problems, sync_out = hard_checks(draft, scen, out)
         report.append("--- %d回目: 要直し %d件 ---" % (n, len(problems)) + "".join("\n・" + p for p in problems))
         if not problems:
             report.append("合格(機械チェック)。下の「要確認」は、人が見て判断する。\n" + soft_report(out))
             break
-        messages += [{"role": "assistant", "content": draft},
+        messages += [{"role": "assistant", "content": raw},
                      {"role": "user", "content": "次の点だけを直して、前編・後編の全文を、見出しから書き直してください。"
                       "台詞は字コンテと一字一句同じにすること。ほかは変えないこと。\n" + "\n".join("・" + p for p in problems)}]
     else:
